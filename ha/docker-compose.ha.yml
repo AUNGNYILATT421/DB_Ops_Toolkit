@@ -1,0 +1,36 @@
+# Two SQL Server nodes for an Always On Availability Group (read-scale, CLUSTER_TYPE = NONE).
+#   docker compose -f ha/docker-compose.ha.yml up -d
+#   ./ha/setup_ag.sh
+# Needs about 4 GB of RAM for Docker. Stop the main stack first on small machines.
+
+x-node: &node
+  image: dbops/mssql:2022
+  build: { context: .., dockerfile: docker/mssql/Dockerfile }
+  platform: linux/amd64
+  environment:
+    MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}
+    MSSQL_ENABLE_HADR: "1"        # turns on the Always On feature
+    MSSQL_MEMORY_LIMIT_MB: "1536"
+    SKIP_INIT: "1"
+    APP_DB: master
+  volumes:
+    - ag-shared:/opt/dbops/shared  # certificate exchange between nodes
+  deploy:
+    resources:
+      limits: { memory: 2g }
+
+services:
+  sql1:
+    <<: *node
+    hostname: sql1
+    container_name: dbops-sql1
+    ports: ["14331:1433"]
+
+  sql2:
+    <<: *node
+    hostname: sql2
+    container_name: dbops-sql2
+    ports: ["14332:1433"]
+
+volumes:
+  ag-shared:

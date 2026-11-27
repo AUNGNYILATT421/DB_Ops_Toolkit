@@ -1,0 +1,114 @@
+name: database-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install tools
+        run: pip install "sqlfluff==3.2.5" "pytest>=8,<9"
+      - name: Lint T-SQL migrations (sqlfluff, tsql dialect)
+        run: sqlfluff lint db/mssql/migrations
+      - name: Unit-test anomaly detection
+        run: pytest -q tests/test_anomaly.py
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh docker/mssql/*.sh ha/*.sh
+      - name: Lint PowerShell scripts
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $issues = Invoke-ScriptAnalyzer -Path automation -Recurse -Severity Error
+          $issues | Format-Table
+          if ($issues) { exit 1 }
+
+  migrate-and-test:
+    needs: lint-and-unit-test
+    runs-on: ubuntu-latest
+    env:
+      MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD || 'CiOnly!Passw0rd' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start a fresh SQL Server container
+        run: docker compose up -d --build mssql
+
+      - name: Wait for health check
+        run: |
+          for i in $(seq 1 60); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' dbops-mssql); echo "health: $s"
+            [ "$s" = healthy ] && exit 0; sleep 5
+          done
+          docker logs dbops-mssql; exit 1
+
+      - name: Apply migrations with Flyway
+        run: docker compose run --rm flyway
+
+      - name: Re-run Flyway (must be a no-op) and validate checksums
+        run: |
+          docker compose run --rm flyway | tee flyway.log
+          grep -q "Schema \[dbo\] is up to date" flyway.log
+
+      - name: Schema and behaviour tests
+        run: >
+          docker exec dbops-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -b
+          -d HotelBooking -i /opt/dbops/tests/test_schema.sql
+
+      - name: Seed a small dataset and run the performance benchmark
+        run: |
+          docker exec dbops-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -b \
+            -d HotelBooking -v HOTELS=2000 CUSTOMERS=20000 BOOKINGS=200000 -i /opt/dbops/seed/seed_data.sql
+          docker exec dbops-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -b \
+            -d HotelBooking -v RUNS=3 -i /opt/dbops/tuning/benchmark.sql | tee benchmark.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark
+          path: benchmark.txt
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  availability-group:
+    # Builds the 2-node Always On AG, checks replication, then fails over and back.
+    needs: lint-and-unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start sql1 and sql2
+        run: docker compose -f ha/docker-compose.ha.yml up -d --build
+      - name: Create AG, seed HADemo, verify read on secondary
+        run: ./ha/setup_ag.sh
+      - name: Planned failover to sql2 and back
+        run: |
+          ./ha/failover.sh sql2
+          ./ha/failover.sh sql1
+      - name: Tear down
+        if: always()
+        run: docker compose -f ha/docker-compose.ha.yml down -v
+
+  deploy-staging:
+    # Runs only on main and only when a staging server is configured as repository secrets.
+    needs: migrate-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flyway migrate staging
+        env:
+          STAGING_JDBC_URL: ${{ secrets.STAGING_JDBC_URL }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PASSWORD: ${{ secrets.STAGING_PASSWORD }}
+        run: |
+          if [ -z "$STAGING_JDBC_URL" ]; then echo "No staging secrets configured; skipping."; exit 0; fi
+          docker run --rm -v "$PWD/db/mssql/migrations:/flyway/sql:ro" flyway/flyway:10 \
+            -url="$STAGING_JDBC_URL" -user="$STAGING_USER" -password="$STAGING_PASSWORD" \
+            -locations=filesystem:/flyway/sql migrate

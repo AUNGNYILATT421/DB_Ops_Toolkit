@@ -1,0 +1,65 @@
+# SQL Server on Kubernetes: Secret + StatefulSet (persistent volume) + Service.
+#   kubectl create namespace dbops
+#   kubectl -n dbops create secret generic mssql-secret --from-literal=MSSQL_SA_PASSWORD='DbOps!Passw0rd'
+#   kubectl -n dbops apply -f k8s/mssql.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mssql
+  labels: { app: mssql }
+spec:
+  serviceName: mssql
+  replicas: 1
+  selector:
+    matchLabels: { app: mssql }
+  template:
+    metadata:
+      labels: { app: mssql }
+    spec:
+      securityContext:
+        fsGroup: 10001          # the mssql user inside the image
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: mssql
+          image: dbops/mssql:2022
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 1433
+              name: tds
+          env:
+            - name: MSSQL_SA_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mssql-secret, key: MSSQL_SA_PASSWORD }
+          resources:
+            requests: { memory: "2Gi", cpu: "1" }
+            limits: { memory: "3Gi", cpu: "2" }
+          readinessProbe:
+            exec: { command: ["/opt/dbops/healthcheck.sh"] }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 1433 }
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /var/opt/mssql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: 10Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mssql
+spec:
+  selector: { app: mssql }
+  ports:
+    - name: tds
+      port: 1433
+      targetPort: 1433
+  type: ClusterIP

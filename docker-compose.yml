@@ -1,0 +1,85 @@
+# One command for developers:  docker compose up -d
+# Starts SQL Server, PostgreSQL and MongoDB, then Flyway applies the versioned MSSQL migrations.
+# Optional monitoring stack:   docker compose --profile monitoring up -d
+
+x-mssql-env: &mssql-env
+  MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}
+  APP_PASSWORD: ${APP_PASSWORD:-App!Passw0rd}
+
+services:
+  mssql:
+    build: { context: ., dockerfile: docker/mssql/Dockerfile }
+    image: dbops/mssql:2022
+    platform: linux/amd64        # SQL Server ships amd64 only; Docker Desktop on Apple Silicon emulates it.
+    container_name: dbops-mssql
+    environment: *mssql-env
+    ports: ["${MSSQL_PORT:-1433}:1433"]
+    volumes:
+      - mssql-data:/var/opt/mssql
+    deploy:
+      resources:
+        limits: { memory: 3g }
+
+  flyway:
+    image: flyway/flyway:10
+    container_name: dbops-flyway
+    depends_on:
+      mssql: { condition: service_healthy }
+    command:
+      - "-url=jdbc:sqlserver://mssql:1433;databaseName=HotelBooking;encrypt=true;trustServerCertificate=true"
+      - "-user=sa"
+      - "-password=${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}"
+      - "-locations=filesystem:/flyway/sql"
+      - "-validateMigrationNaming=true"
+      - "-connectRetries=10"
+      - "migrate"
+    volumes:
+      - ./db/mssql/migrations:/flyway/sql:ro
+
+  postgres:
+    build: { context: ., dockerfile: docker/postgres/Dockerfile }
+    image: dbops/postgres:16
+    container_name: dbops-postgres
+    environment:
+      POSTGRES_USER: dbops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dbops}
+    ports: ["${PG_PORT:-5433}:5432"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+
+  mongo:
+    build: { context: ., dockerfile: docker/mongo/Dockerfile }
+    image: dbops/mongo:7
+    container_name: dbops-mongo
+    ports: ["${MONGO_PORT:-27017}:27017"]
+    volumes:
+      - mongo-data:/data/db
+
+  monitor:
+    profiles: [monitoring]
+    build: { context: ., dockerfile: monitoring/Dockerfile }
+    image: dbops/monitor:latest
+    container_name: dbops-monitor
+    depends_on:
+      mssql: { condition: service_healthy }
+    environment:
+      MSSQL_HOST: mssql
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}
+      SAMPLE_INTERVAL_SEC: "5"
+    command: ["python", "-m", "monitoring.monitor"]
+
+  dashboard:
+    profiles: [monitoring]
+    image: dbops/monitor:latest
+    container_name: dbops-dashboard
+    depends_on: [monitor]
+    environment:
+      MSSQL_HOST: mssql
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}
+    ports: ["8501:8501"]
+    command: ["streamlit", "run", "monitoring/dashboard.py", "--server.address=0.0.0.0", "--server.headless=true"]
+
+volumes:
+  mssql-data:
+  pg-data:
+  mongo-data:

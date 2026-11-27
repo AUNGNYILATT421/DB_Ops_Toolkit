@@ -1,0 +1,32 @@
+# Runs the Flyway migrations against the in-cluster SQL Server as a one-off Job.
+#   kubectl -n dbops create configmap flyway-migrations --from-file=db/mssql/migrations/
+#   kubectl -n dbops apply -f k8s/flyway-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flyway-migrate
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: flyway
+          image: flyway/flyway:10
+          args:
+            - -url=jdbc:sqlserver://mssql:1433;databaseName=HotelBooking;encrypt=true;trustServerCertificate=true
+            - -user=sa
+            - -password=$(MSSQL_SA_PASSWORD)
+            - -locations=filesystem:/flyway/sql
+            - -connectRetries=20
+            - migrate
+          env:
+            - name: MSSQL_SA_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mssql-secret, key: MSSQL_SA_PASSWORD }
+          volumeMounts:
+            - name: migrations
+              mountPath: /flyway/sql
+      volumes:
+        - name: migrations
+          configMap: { name: flyway-migrations }
