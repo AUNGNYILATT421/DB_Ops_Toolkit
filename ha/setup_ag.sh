@@ -12,7 +12,7 @@ MK_PW=${MASTER_KEY_PASSWORD:-MasterKey!Passw0rd}
 NODES=(sql1 sql2)
 
 q() { # q <node> <sql>
-  docker exec "dbops-$1" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$SA" -b -h -1 -W -Q "$2"
+  docker exec "dbops-$1" bash -c 'if [ -x /opt/mssql-tools18/bin/sqlcmd ]; then exec /opt/mssql-tools18/bin/sqlcmd -C "$@"; else exec /opt/mssql-tools/bin/sqlcmd "$@"; fi' _ -S localhost -U sa -P "$SA" -b -h -1 -W -Q "$2"
 }
 peer_of() { [ "$1" = sql1 ] && echo sql2 || echo sql1; }
 
@@ -33,6 +33,7 @@ for n in "${NODES[@]}"; do
   done
 done
 echo "[ha] both nodes healthy"
+q sql1 "SET NOCOUNT ON; SELECT CONCAT('[ha] SQL Server ', SERVERPROPERTY('ProductVersion'), ' ', SERVERPROPERTY('ProductUpdateLevel'))"
 
 # 1. Each node: master key + its own certificate, public part exported to the shared volume.
 #    A fixed START_DATE avoids "certificate not yet valid" during the first handshake.
@@ -103,6 +104,11 @@ IF NOT EXISTS (SELECT 1 FROM sys.availability_groups WHERE name = 'ag1')
     break
   fi
   [ "$i" -eq 5 ] && { echo "[ha] join failed 5 times"; false; }
+  if ! q sql2 "SELECT 1" >/dev/null 2>&1; then
+    echo "[ha] sql2 no longer accepts logins after the failed join (server hang); not retrying"
+    docker exec dbops-sql2 tail -n 30 /var/opt/mssql/log/errorlog || true
+    false
+  fi
   echo "[ha] join attempt $i failed, retrying in 10s"
   sleep 10
 done

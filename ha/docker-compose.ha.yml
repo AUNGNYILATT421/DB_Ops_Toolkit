@@ -1,23 +1,26 @@
 # Two SQL Server nodes for an Always On Availability Group (read-scale, CLUSTER_TYPE = NONE).
 #   docker compose -f ha/docker-compose.ha.yml up -d
 #   ./ha/setup_ag.sh
-# Needs about 4 GB of RAM for Docker. Stop the main stack first on small machines.
+# Pick the SQL Server build with MSSQL_TAG, e.g. MSSQL_TAG=2022-CU16-ubuntu-22.04
+# Needs about 6 GB of RAM for Docker (3 GB per node). Stop the main stack first.
 
 x-node: &node
-  image: dbops/mssql:2022
-  build: { context: .., dockerfile: docker/mssql/Dockerfile }
+  image: dbops/mssql-ha:${MSSQL_TAG:-2022-latest}
+  build:
+    context: ..
+    dockerfile: docker/mssql/Dockerfile
+    args: { MSSQL_TAG: "${MSSQL_TAG:-2022-latest}" }
   platform: linux/amd64
   environment:
     MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-DbOps!Passw0rd}
     MSSQL_ENABLE_HADR: "1"        # turns on the Always On feature
-    MSSQL_MEMORY_LIMIT_MB: "1536"
     SKIP_INIT: "1"
     APP_DB: master
   volumes:
     - ag-shared:/opt/dbops/shared  # certificate exchange between nodes
   deploy:
     resources:
-      limits: { memory: 2g }
+      limits: { memory: 3g }     # SQL Server needs at least 2 GB; below that it can stall
 
 services:
   sql1:

@@ -1,7 +1,8 @@
 # Developer-ready SQL Server image.
 # On first start it creates the HotelBooking database and a least-privilege app login.
 # Schema changes are applied by Flyway (see docker-compose.yml), never baked into the image.
-FROM mcr.microsoft.com/mssql/server:2022-latest
+ARG MSSQL_TAG=2022-latest
+FROM mcr.microsoft.com/mssql/server:${MSSQL_TAG}
 
 ENV ACCEPT_EULA=Y \
     MSSQL_PID=Developer \

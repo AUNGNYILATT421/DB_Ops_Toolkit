@@ -78,8 +78,17 @@ jobs:
 
   availability-group:
     # Builds the 2-node Always On AG, checks replication, then fails over and back.
+    # Runs on several SQL Server builds to find one where the secondary does not hang during JOIN
+    # (earlier runs capped each node below the 2 GB minimum; that cap is now removed).
     needs: lint-and-unit-test
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mssql_tag: [2022-latest, 2022-CU16-ubuntu-22.04, 2022-CU10-ubuntu-22.04, 2019-CU32-ubuntu-20.04]
+    name: availability-group (${{ matrix.mssql_tag }})
+    env:
+      MSSQL_TAG: ${{ matrix.mssql_tag }}
     steps:
       - uses: actions/checkout@v4
       - name: Start sql1 and sql2
