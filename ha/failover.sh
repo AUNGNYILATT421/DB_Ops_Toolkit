@@ -12,8 +12,13 @@ PRIMARY=$(q sql1 "SET NOCOUNT ON; SELECT primary_replica FROM sys.dm_hadr_availa
 echo "[failover] current primary: $PRIMARY -> target: $TARGET"
 
 # 1. Target must be fully synchronized, otherwise the failover would lose data.
-STATE=$(q "$TARGET" "SET NOCOUNT ON; SELECT MIN(synchronization_state_desc) FROM sys.dm_hadr_database_replica_states WHERE is_local = 1" | tr -d '[:space:]')
-[ "$STATE" = "SYNCHRONIZED" ] || { echo "[failover] ABORT: $TARGET is $STATE"; exit 1; }
+#    Right after a previous failover it may still be catching up, so wait up to 60 s.
+for i in $(seq 1 30); do
+  STATE=$(q "$TARGET" "SET NOCOUNT ON; SELECT ISNULL(MIN(synchronization_state_desc), 'NONE') FROM sys.dm_hadr_database_replica_states WHERE is_local = 1" | tr -d '[:space:]')
+  [ "$STATE" = "SYNCHRONIZED" ] && break
+  [ "$i" -eq 30 ] && { echo "[failover] ABORT: $TARGET is $STATE"; exit 1; }
+  sleep 2
+done
 
 # 2. Demote the old primary, then promote the target.
 q "$PRIMARY" "ALTER AVAILABILITY GROUP ag1 SET (ROLE = SECONDARY);"

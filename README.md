@@ -118,7 +118,7 @@ docker compose -f ha/docker-compose.ha.yml up -d
 ./ha/failover.sh sql2                             # planned manual failover
 ```
 
-`setup_ag.sh` creates a certificate on `sql1`, imports it on `sql2`, opens encrypted mirroring endpoints on port 5022, creates `ag1` with synchronous commit and automatic seeding, adds the `HADemo` database, waits for `SYNCHRONIZED`, then writes on the primary and reads the row on the secondary.
+`setup_ag.sh` gives each node its own certificate and makes each trust the other's (mapped to `hadr_login`), opens encrypted mirroring endpoints on port 5022, checks both nodes can reach each other, creates `ag1` with synchronous commit and automatic seeding, adds the `HADemo` database, waits for `SYNCHRONIZED`, then writes on the primary and reads the row on the secondary.
 
 **Status:** the scripts follow Microsoft's steps for a clusterless AG on Linux. Locally (Apple Silicon, amd64
 emulation) `sql1` creates the AG, but `sql2` hangs on `ALTER AVAILABILITY GROUP ag1 JOIN`. The
