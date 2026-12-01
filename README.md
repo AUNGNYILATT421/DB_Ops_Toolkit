@@ -1,8 +1,7 @@
 # DB-Ops Toolkit
 
 A hands-on database infrastructure project: developer-ready database containers, versioned migrations
-with CI/CD, query performance tuning, DMV-based monitoring with anomaly detection, backup automation,
-and a 2-node SQL Server Always On Availability Group.
+with CI/CD, query performance tuning, DMV-based monitoring with anomaly detection and backup automation.
 
 Built around a hotel-booking schema on **Microsoft SQL Server 2022**, with matching **PostgreSQL** and
 **MongoDB** images.
@@ -15,7 +14,6 @@ Built around a hotel-booking schema on **Microsoft SQL Server 2022**, with match
 | Query tuning | Before/after benchmark with covering indexes and a SARGable rewrite | [tuning/](tuning) |
 | Monitoring | Python service reading DMVs, rolling z-score anomaly detection, alerts, Streamlit dashboard | [monitoring/](monitoring) |
 | Automation | One-command install and backup health checks in PowerShell and Bash | [automation/](automation), [scripts/](scripts) |
-| High availability | 2-node Always On AG (CLUSTER_TYPE = NONE), automatic seeding, manual failover | [ha/](ha) |
 | Kubernetes | StatefulSet + Service for SQL Server, Flyway migration Job | [k8s/](k8s) |
 
 ## Quick start
@@ -109,22 +107,6 @@ Tested locally (2 s sampling, 12-sample warm-up):
 
 Full backup with `COMPRESSION, CHECKSUM` → `RESTORE VERIFYONLY` → checks the newest full backup in `msdb` is under 24 h old → optional `DBCC CHECKDB` → keeps the 7 newest files. Exits 1 on any problem so a scheduler can alert.
 
-## High availability (Always On Availability Group)
-
-```bash
-docker compose down                               # free memory first on small machines
-docker compose -f ha/docker-compose.ha.yml up -d
-./ha/setup_ag.sh                                  # certificates, endpoints, AG, seeding, verification
-./ha/failover.sh sql2                             # planned manual failover
-```
-
-`setup_ag.sh` gives each node its own certificate and makes each trust the other's (mapped to `hadr_login`), opens encrypted mirroring endpoints on port 5022, checks both nodes can reach each other, creates `ag1` with synchronous commit and automatic seeding, adds the `HADemo` database, waits for `SYNCHRONIZED`, then writes on the primary and reads the row on the secondary.
-
-**Status:** the scripts follow Microsoft's steps for a clusterless AG on Linux. Locally (Apple Silicon, amd64
-emulation) `sql1` creates the AG, but `sql2` hangs on `ALTER AVAILABILITY GROUP ag1 JOIN`. The
-`availability-group` CI job runs the full setup and a failover round trip on a native amd64 GitHub runner;
-treat HA as unverified until that job passes.
-
 ## Kubernetes
 
 ```bash
@@ -145,7 +127,6 @@ docker/               Dockerfiles, entrypoint, health check
 tuning/               benchmark.sql
 monitoring/           collector, anomaly detector, monitor loop, dashboard, load generator
 automation/, scripts/ PowerShell and Bash automation
-ha/                   Always On AG compose file, setup and failover scripts
 k8s/                  Kubernetes manifests
 tests/                SQL tests and pytest unit tests
 ```

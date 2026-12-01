@@ -10,7 +10,7 @@ ENV ACCEPT_EULA=Y \
     APP_DB=HotelBooking
 
 USER root
-RUN mkdir -p /opt/dbops/shared /var/opt/mssql/backup && chown -R mssql /opt/dbops /var/opt/mssql/backup
+RUN mkdir -p /opt/dbops /var/opt/mssql/backup && chown -R mssql /opt/dbops /var/opt/mssql/backup
 COPY --chown=mssql:root docker/mssql/entrypoint.sh docker/mssql/healthcheck.sh docker/mssql/init.sql /opt/dbops/
 COPY --chown=mssql:root db/mssql/seed/ /opt/dbops/seed/
 COPY --chown=mssql:root tuning/ /opt/dbops/tuning/
