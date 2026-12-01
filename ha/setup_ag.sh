@@ -33,7 +33,7 @@ for n in "${NODES[@]}"; do
   done
 done
 echo "[ha] both nodes healthy"
-q sql1 "SET NOCOUNT ON; SELECT CONCAT('[ha] SQL Server ', SERVERPROPERTY('ProductVersion'), ' ', SERVERPROPERTY('ProductUpdateLevel'))"
+q sql1 "SET NOCOUNT ON; SELECT CONCAT('[ha] SQL Server ', CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(128)), ' ', ISNULL(CAST(SERVERPROPERTY('ProductUpdateLevel') AS NVARCHAR(128)), 'RTM'))"
 
 # 1. Each node: master key + its own certificate, public part exported to the shared volume.
 #    A fixed START_DATE avoids "certificate not yet valid" during the first handshake.
